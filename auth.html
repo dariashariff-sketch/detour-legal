@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Detour</title>
+<style>
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; color: #000; background: #FAFAFA; margin: 0; }
+  main { max-width: 440px; margin: 0 auto; padding: 48px 22px 80px; }
+  .logo { font-size: 30px; font-weight: 900; letter-spacing: -1.5px; margin: 0 0 32px; }
+  h1 { font-size: 28px; line-height: 1.15; letter-spacing: -1px; margin: 0 0 12px; }
+  p { color: #444; margin: 0 0 16px; }
+  input { box-sizing: border-box; width: 100%; height: 50px; border: 1px solid #DBDBDB; background: #fff; padding: 0 14px; font-size: 16px; margin-bottom: 10px; }
+  button { width: 100%; height: 54px; border: 0; border-radius: 8px; background: #000; color: #fff; font-size: 16px; font-weight: 800; cursor: pointer; margin-top: 6px; }
+  button:disabled { opacity: .6; }
+  .error { background: #EFEFEF; font-weight: 700; padding: 12px; color: #000; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="logo">detour</div>
+
+  <section id="loading"><p>One moment…</p></section>
+
+  <section id="confirmed" hidden>
+    <h1>Your email is confirmed</h1>
+    <p>Go back to the Detour app and sign in.</p>
+  </section>
+
+  <section id="reset" hidden>
+    <h1>Choose a new password</h1>
+    <form id="reset-form">
+      <input id="password" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" minlength="8" required>
+      <input id="confirm" type="password" placeholder="Confirm new password" autocomplete="new-password" minlength="8" required>
+      <p id="reset-error" class="error" hidden></p>
+      <button id="reset-button" type="submit">Save new password</button>
+    </form>
+  </section>
+
+  <section id="reset-done" hidden>
+    <h1>Password updated</h1>
+    <p>Go back to the Detour app and sign in with your new password.</p>
+  </section>
+
+  <section id="failed" hidden>
+    <h1>This link did not work</h1>
+    <p id="failed-reason">It may have expired or already been used.</p>
+    <p>Open the Detour app and try again. For a new password, tap "Forgot your password?" on the sign-in screen.</p>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>
+  // The publishable key is public by design (it ships inside the app too); row level
+  // security is what protects the data. Never put a service_role key here.
+  var SUPABASE_URL = 'https://bgbbibabsghxprpnibuk.supabase.co';
+  var SUPABASE_KEY = 'sb_publishable_YmTJ_aBCs2m-GML8FyI1aA_wd2jEfPW';
+
+  function show(id) {
+    ['loading', 'confirmed', 'reset', 'reset-done', 'failed'].forEach(function (s) {
+      document.getElementById(s).hidden = s !== id;
+    });
+  }
+
+  // Supabase sends people here with the result in the URL fragment:
+  //   #access_token=...&refresh_token=...&type=signup|recovery|email_change
+  //   #error=...&error_description=...
+  var params = new URLSearchParams(location.hash.slice(1));
+  // Clear the tokens from the address bar so they are not left in history or shared.
+  history.replaceState(null, '', location.pathname);
+
+  var client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+  });
+
+  if (params.get('error') || params.get('error_description')) {
+    var reason = (params.get('error_description') || '').replace(/\+/g, ' ');
+    if (reason) document.getElementById('failed-reason').textContent = reason + '.';
+    show('failed');
+  } else if (params.get('type') === 'recovery' && params.get('access_token')) {
+    show('reset');
+    document.getElementById('reset-form').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var password = document.getElementById('password').value;
+      var confirm = document.getElementById('confirm').value;
+      var errorBox = document.getElementById('reset-error');
+      var button = document.getElementById('reset-button');
+      errorBox.hidden = true;
+      if (password.length < 8) { errorBox.textContent = 'Password must be at least 8 characters.'; errorBox.hidden = false; return; }
+      if (password !== confirm) { errorBox.textContent = 'Passwords do not match.'; errorBox.hidden = false; return; }
+      button.disabled = true;
+      try {
+        var session = await client.auth.setSession({
+          access_token: params.get('access_token'),
+          refresh_token: params.get('refresh_token') || ''
+        });
+        if (session.error) throw new Error('This link has expired or was already used. Request a new one from the Detour app.');
+        var result = await client.auth.updateUser({ password: password });
+        if (result.error) throw result.error;
+        // Only the app should hold a session; this page lets go of its own.
+        await client.auth.signOut({ scope: 'local' });
+        show('reset-done');
+      } catch (err) {
+        errorBox.textContent = (err && err.message) || 'Something went wrong. Try the link again.';
+        errorBox.hidden = false;
+        button.disabled = false;
+      }
+    });
+  } else {
+    // signup or email_change: Supabase has already confirmed the address before
+    // redirecting here, with or without tokens in the fragment.
+    show('confirmed');
+  }
+</script>
+</body>
+</html>
